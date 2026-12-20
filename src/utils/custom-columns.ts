@@ -107,7 +107,7 @@ export function normalizeColumnName(name: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
     .map((word) => (word.length > 1 ? word.replace(/s$/, '') : word))
     .join(' ')

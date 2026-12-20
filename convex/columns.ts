@@ -386,6 +386,15 @@ export const restoreDefinition = mutation({
         if (source.type === 'manual' && dependsOn(col, source._id)) toRestore.add(source._id)
       }
     }
+    // Past the retention window the purge may already have removed part of a
+    // column's links and values: restoring it then would bring back a husk.
+    const cutoff = Date.now() - DELETED_COLUMN_RETENTION_MS
+    const expired = (def: Doc<'columnDefinitions'>) =>
+      def.deletedAt !== undefined && def.deletedAt < cutoff
+    if (expired(col) || trashed.some((def) => toRestore.has(def._id) && expired(def))) {
+      throw new Error('Column not found')
+    }
+
     for (const id of toRestore) await ctx.db.patch(id, { deletedAt: undefined })
 
     // Other columns may have taken the place of the restored ones while they
@@ -522,6 +531,13 @@ export const setValue = mutation({
   },
   handler: async (ctx, args) => {
     const identity = await requireIdentity(ctx)
+
+    // A deleted column keeps its values as they were for a possible restore,
+    // and a purged one must not get new values nobody would ever clean up.
+    const col = await ctx.db.get(args.columnId)
+    if (!col || col.deletedAt !== undefined || col.tokenIdentifier !== identity.tokenIdentifier) {
+      throw new Error('Column not found')
+    }
 
     const match = await ctx.db
       .query('columnValues')
