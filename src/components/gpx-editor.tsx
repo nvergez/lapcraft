@@ -375,7 +375,6 @@ export function GpxEditor({
         name: args.name,
         type: args.type,
         formula: args.formula,
-        isShared: false,
       })
       const maxOrder = activityColumns.reduce((max, ac) => Math.max(max, ac.order), 0)
       await addColumnToActivity({ activityId, columnId: colId, order: maxOrder + 1 })

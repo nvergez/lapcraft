@@ -14,6 +14,7 @@ import type * as auth from "../auth.js";
 import type * as columns from "../columns.js";
 import type * as comparisons from "../comparisons.js";
 import type * as credits from "../credits.js";
+import type * as crons from "../crons.js";
 import type * as devScripts from "../devScripts.js";
 import type * as http from "../http.js";
 import type * as planLimits from "../planLimits.js";
@@ -33,6 +34,7 @@ declare const fullApi: ApiFromModules<{
   columns: typeof columns;
   comparisons: typeof comparisons;
   credits: typeof credits;
+  crons: typeof crons;
   devScripts: typeof devScripts;
   http: typeof http;
   planLimits: typeof planLimits;

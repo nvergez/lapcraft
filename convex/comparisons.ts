@@ -35,7 +35,9 @@ export const listComparableColumns = query({
     const [definitions, ownedLinks] = await Promise.all([
       ctx.db
         .query('columnDefinitions')
-        .withIndex('by_tokenIdentifier', (q) => q.eq('tokenIdentifier', identity.tokenIdentifier))
+        .withIndex('by_tokenIdentifier_and_deletedAt', (q) =>
+          q.eq('tokenIdentifier', identity.tokenIdentifier).eq('deletedAt', undefined),
+        )
         .collect(),
       ctx.db
         .query('activityColumns')
@@ -80,7 +82,8 @@ export const listActivitiesForColumn = query({
     if (!identity || !columnId) return []
 
     const def = await ctx.db.get(columnId)
-    if (!def || def.tokenIdentifier !== identity.tokenIdentifier) return []
+    if (!def || def.deletedAt !== undefined || def.tokenIdentifier !== identity.tokenIdentifier)
+      return []
 
     const links = await ctx.db
       .query('activityColumns')
@@ -138,7 +141,7 @@ export const getComparisonData = query({
     if (!identity || !columnId) return { column: null, points: [] }
 
     const def = await ctx.db.get(columnId)
-    if (!def || def.tokenIdentifier !== identity.tokenIdentifier) {
+    if (!def || def.deletedAt !== undefined || def.tokenIdentifier !== identity.tokenIdentifier) {
       return { column: null, points: [] }
     }
 
@@ -231,7 +234,12 @@ export const getComputedComparisonInputs = query({
     if (!identity || !columnId) return { column: null, activities: [] }
 
     const def = await ctx.db.get(columnId)
-    if (!def || def.tokenIdentifier !== identity.tokenIdentifier || def.type !== 'computed') {
+    if (
+      !def ||
+      def.deletedAt !== undefined ||
+      def.tokenIdentifier !== identity.tokenIdentifier ||
+      def.type !== 'computed'
+    ) {
       return { column: null, activities: [] }
     }
 

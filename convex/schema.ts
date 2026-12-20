@@ -48,8 +48,18 @@ export default defineSchema({
         right: v.string(),
       }),
     ),
+    // Legacy flag: every column is now reusable across activities. Kept so
+    // existing documents still validate; no longer read.
     isShared: v.boolean(),
-  }).index('by_tokenIdentifier', ['tokenIdentifier']),
+    // Automatically attached to newly created activities.
+    isDefault: v.optional(v.boolean()),
+    // Soft delete: set when the user deletes the column, cleared on restore.
+    // Links and values are kept until the daily purge removes them.
+    deletedAt: v.optional(v.number()),
+  })
+    .index('by_tokenIdentifier', ['tokenIdentifier'])
+    .index('by_tokenIdentifier_and_deletedAt', ['tokenIdentifier', 'deletedAt'])
+    .index('by_deletedAt', ['deletedAt']),
 
   activityColumns: defineTable({
     tokenIdentifier: v.string(),

@@ -1,6 +1,7 @@
 import { v } from 'convex/values'
 import { action, mutation, query } from './_generated/server'
 import { api } from './_generated/api'
+import { linkDefaultColumns } from './columns'
 import { PLAN_LIMITS } from './credits'
 
 /** Generate a URL-friendly slug from a name + optional date + random suffix */
@@ -76,6 +77,8 @@ export const create = mutation({
       slug,
       ...args,
     })
+
+    await linkDefaultColumns(ctx, identity.tokenIdentifier, id)
 
     return { id, slug }
   },
@@ -189,6 +192,22 @@ export const remove = mutation({
     if (!activity || activity.tokenIdentifier !== identity.tokenIdentifier) {
       throw new Error('Activity not found')
     }
+
+    // Custom column links and values belong to the activity: remove them too.
+    const links = await ctx.db
+      .query('activityColumns')
+      .withIndex('by_tokenIdentifier_and_activityId', (q) =>
+        q.eq('tokenIdentifier', identity.tokenIdentifier).eq('activityId', args.activityId),
+      )
+      .take(500)
+    for (const link of links) await ctx.db.delete(link._id)
+    const values = await ctx.db
+      .query('columnValues')
+      .withIndex('by_tokenIdentifier_and_activityId_and_columnId', (q) =>
+        q.eq('tokenIdentifier', identity.tokenIdentifier).eq('activityId', args.activityId),
+      )
+      .take(5000)
+    for (const value of values) await ctx.db.delete(value._id)
 
     // Delete the stored XML blob
     await ctx.storage.delete(activity.xmlStorageId)
