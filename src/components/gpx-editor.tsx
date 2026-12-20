@@ -25,6 +25,7 @@ import {
   getTrackPointsFromElement,
 } from '~/utils/dom-operations'
 import type { Formula } from '~/utils/custom-columns'
+import { normalizeColumnName } from '~/utils/custom-columns'
 import { exportLapsCsv } from '~/utils/csv-export'
 import { LapTable } from './lap-table'
 import type { CustomColumnConfig } from './lap-table'
@@ -371,24 +372,47 @@ export function GpxEditor({
   // Column callbacks for AI chat
   const handleAddCustomColumn = useCallback(
     async (args: { name: string; type: 'manual' | 'computed'; formula?: Formula }) => {
-      const colId = await createColumnDefinition({
+      // "Add X back" must bring back the library column (and the values kept
+      // when it was hidden), not create an empty namesake.
+      const wanted = normalizeColumnName(args.name)
+      const existing = allDefinitions.find(
+        (d) =>
+          d.type === args.type &&
+          normalizeColumnName(d.name) === wanted &&
+          (!args.formula ||
+            (d.formula?.operator === args.formula.operator &&
+              d.formula.left === args.formula.left &&
+              d.formula.right === args.formula.right)),
+      )
+      if (existing) {
+        const maxOrder = activityColumns.reduce((max, ac) => Math.max(max, ac.order), 0)
+        await addColumnToActivity({ activityId, columnId: existing._id, order: maxOrder + 1 })
+        return
+      }
+      // Created and linked in one mutation: if the plan limit refuses the link,
+      // no stray column is left in the library.
+      await createColumnDefinition({
         name: args.name,
         type: args.type,
         formula: args.formula,
-        isShared: false,
+        activityId,
       })
-      const maxOrder = activityColumns.reduce((max, ac) => Math.max(max, ac.order), 0)
-      await addColumnToActivity({ activityId, columnId: colId, order: maxOrder + 1 })
     },
-    [createColumnDefinition, addColumnToActivity, activityId, activityColumns],
+    [createColumnDefinition, addColumnToActivity, activityId, activityColumns, allDefinitions],
   )
 
   const handleRemoveCustomColumn = useCallback(
     async (columnName: string) => {
-      const def = allDefinitions.find((d) => d.name === columnName)
-      if (!def) throw new Error(`Column "${columnName}" not found`)
-      const link = activityColumns.find((ac) => ac.columnId === def._id)
-      if (!link) throw new Error(`Column "${columnName}" is not on this activity`)
+      // Several library columns can share a name: pick the one shown here.
+      const link = activityColumns.find(
+        (ac) => allDefinitions.find((d) => d._id === ac.columnId)?.name === columnName,
+      )
+      if (!link) {
+        if (!allDefinitions.some((d) => d.name === columnName)) {
+          throw new Error(`Column "${columnName}" not found`)
+        }
+        throw new Error(`Column "${columnName}" is not on this activity`)
+      }
       await removeColumnFromActivity({ id: link._id })
     },
     [allDefinitions, activityColumns, removeColumnFromActivity],
@@ -396,11 +420,14 @@ export function GpxEditor({
 
   const handleSetCustomColumnValue = useCallback(
     async (columnName: string, lapId: string, value: number) => {
-      const def = allDefinitions.find((d) => d.name === columnName && d.type === 'manual')
+      // Several library columns can share a name: prefer the one shown here.
+      const candidates = allDefinitions.filter((d) => d.name === columnName && d.type === 'manual')
+      const def =
+        candidates.find((d) => activityColumns.some((ac) => ac.columnId === d._id)) ?? candidates[0]
       if (!def) throw new Error(`Manual column "${columnName}" not found`)
       await setColumnValue({ activityId, columnId: def._id, lapId, value })
     },
-    [allDefinitions, activityId, setColumnValue],
+    [allDefinitions, activityColumns, activityId, setColumnValue],
   )
 
   const columnContext = useMemo(

@@ -97,6 +97,22 @@ export function getOperandChoices(
   return choices
 }
 
+/**
+ * Reduce a column name to a comparison key so near-identical names match:
+ * case, accents, punctuation and plural "s" are ignored
+ * ("Coup de patins" and "coups de patin" give the same key).
+ */
+export function normalizeColumnName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((word) => (word.length > 1 ? word.replace(/s$/, '') : word))
+    .join(' ')
+}
+
 /** Build a lookup map: columnId → (lapId → value) */
 export function buildValueLookup(values: ColumnValue[]): Map<string, Map<string, number>> {
   const lookup = new Map<string, Map<string, number>>()

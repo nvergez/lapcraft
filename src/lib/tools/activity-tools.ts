@@ -101,7 +101,7 @@ export const activityTools = {
 
   removeCustomColumn: tool({
     description:
-      'Remove a custom column from this activity. This unlinks it but does not permanently delete the column definition.',
+      'Hide a custom column on this activity. The column stays in the user library and the values typed on this activity are kept, so adding it back restores them.',
     inputSchema: z.object({
       columnName: z.string().describe('Name of the custom column to remove'),
     }),

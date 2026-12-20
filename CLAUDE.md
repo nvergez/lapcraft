@@ -34,7 +34,7 @@ Users can add custom data columns to the lap table (`src/components/customize-co
 - **Manual columns**: user-input values per lap
 - **Computed columns**: formulas using built-in stats and manual columns as operands (divide, multiply, add, subtract, divideby)
 
-Column definitions are shared across activities. CSV export (`src/utils/csv-export.ts`) includes all lap data plus custom column values.
+Column definitions form a per-user library, reusable on every activity (`isShared` is a legacy field, no longer read). The dialog has two tabs: "This activity" only shows/hides columns (hiding keeps the typed values), "My columns" is where columns are created, edited, marked as default for new activities, and deleted. Deleting is a soft delete (`deletedAt`), restorable for 30 days until the daily purge in `convex/crons.ts`; every query on `columnDefinitions` must ignore deleted ones. CSV export (`src/utils/csv-export.ts`) includes all lap data plus custom column values.
 
 ### Activity Management & Persistence
 
