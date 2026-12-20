@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from 'react'
 import { useMutation, useQuery } from 'convex/react'
+import { ConvexError } from 'convex/values'
 import { Link } from '@tanstack/react-router'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
@@ -26,6 +27,7 @@ import {
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
 import { Label } from '~/components/ui/label'
+import { Skeleton } from '~/components/ui/skeleton'
 import { Switch } from '~/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import {
@@ -178,6 +180,8 @@ export function CustomizeColumnsDialog({
   onBuiltinVisibilityChange,
 }: CustomizeColumnsDialogProps) {
   const [tab, setTab] = useState<TabId>('activity')
+  // Reference time for "days left" in the trash; a day-level figure, so mount time is enough.
+  const [now, setNow] = useState(() => Date.now())
 
   const [createMode, setCreateMode] = useState<CreateMode>(null)
   const [newName, setNewName] = useState('')
@@ -197,6 +201,10 @@ export function CustomizeColumnsDialog({
   const columnLimit = useQuery(api.columns.checkColumnLimit, { activityId })
   const usageResult = useQuery(api.columns.getDefinitionUsage, libraryOpen ? {} : 'skip')
   const deletedDefinitions = useQuery(api.columns.listDeletedDefinitions, libraryOpen ? {} : 'skip')
+  const deleteTargetImpact = useQuery(
+    api.columns.getDefinitionImpact,
+    deleteTarget ? { id: deleteTarget._id } : 'skip',
+  )
 
   const createDefinition = useMutation(api.columns.createDefinition)
   const deleteDefinition = useMutation(api.columns.deleteDefinition)
@@ -246,9 +254,16 @@ export function CustomizeColumnsDialog({
   const nextOrder = () => activityColumns.reduce((max, ac) => Math.max(max, ac.order), 0) + 1
 
   function reportError(err: unknown) {
-    const message = err instanceof Error ? err.message : ''
-    const limit = /COLUMN_LIMIT_REACHED:(\d+)/.exec(message)
-    toast.error(limit ? m.limit_columns_reached({ max: limit[1] }) : m.columns_error())
+    const data: unknown = err instanceof ConvexError ? err.data : null
+    const limit =
+      typeof data === 'object' &&
+      data !== null &&
+      'code' in data &&
+      data.code === 'COLUMN_LIMIT_REACHED' &&
+      'limit' in data
+        ? String(data.limit)
+        : null
+    toast.error(limit ? m.limit_columns_reached({ max: limit }) : m.columns_error())
   }
 
   function resetCreateForm() {
@@ -274,9 +289,14 @@ export function CustomizeColumnsDialog({
     }
 
     try {
-      const colId = await createDefinition({ name, type: createMode, formula })
-      // Show it on this activity right away when the plan allows it
-      if (!atColumnLimit) await addToActivity({ activityId, columnId: colId, order: nextOrder() })
+      // Shown on this activity right away when the plan allows it; created and
+      // linked in one mutation so a refused link leaves nothing behind.
+      await createDefinition({
+        name,
+        type: createMode,
+        formula,
+        activityId: atColumnLimit ? undefined : activityId,
+      })
       resetCreateForm()
       toast.success(m.columns_created({ name }))
     } catch (err) {
@@ -413,7 +433,7 @@ export function CustomizeColumnsDialog({
   function usageSummary(def: ColumnDefinition): string {
     const parts: string[] = []
     const usage = usageByColumn.get(def._id)
-    if (usageResult) {
+    if (usageResult && !usageResult.truncated) {
       const activities = usage?.activityCount ?? 0
       parts.push(activities === 0 ? m.columns_usage_unused() : activitiesLabel(activities))
       const values = usage?.valueCount ?? 0
@@ -431,12 +451,22 @@ export function CustomizeColumnsDialog({
     return parts.join(' · ')
   }
 
+  /**
+   * What deleting `deleteTarget` will cost. Counts come from a per-column query
+   * and are null while it loads; a capped count is shown as "N+".
+   */
   const deleteImpact = useMemo(() => {
     if (!deleteTarget) return null
-    const usage = usageByColumn.get(deleteTarget._id)
+    const counts = deleteTargetImpact
+      ? {
+          activities: deleteTargetImpact.activityCount,
+          activitiesLabel: `${deleteTargetImpact.activityCount}${deleteTargetImpact.activityCountCapped ? '+' : ''}`,
+          values: deleteTarget.type === 'manual' ? deleteTargetImpact.valueCount : 0,
+          valuesLabel: `${deleteTargetImpact.valueCount}${deleteTargetImpact.valueCountCapped ? '+' : ''}`,
+        }
+      : null
     return {
-      activities: usage?.activityCount ?? 0,
-      values: deleteTarget.type === 'manual' ? (usage?.valueCount ?? 0) : 0,
+      counts,
       dependents: allDefinitions
         .filter(
           (d) =>
@@ -447,7 +477,7 @@ export function CustomizeColumnsDialog({
         .map((d) => d.name),
       shownHere: linkByColumn.has(deleteTarget._id),
     }
-  }, [deleteTarget, usageByColumn, allDefinitions, linkByColumn])
+  }, [deleteTarget, deleteTargetImpact, allDefinitions, linkByColumn])
 
   const limitBanner = atColumnLimit && (
     <div className="flex items-center gap-2 rounded-md bg-muted/60 px-3 py-2">
@@ -472,7 +502,13 @@ export function CustomizeColumnsDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <Tabs value={tab} onValueChange={(value) => setTab(value as TabId)}>
+          <Tabs
+            value={tab}
+            onValueChange={(value) => {
+              setTab(value as TabId)
+              setNow(Date.now())
+            }}
+          >
             <TabsList>
               <TabsTrigger value="activity">{m.columns_tab_activity()}</TabsTrigger>
               <TabsTrigger value="library">{m.columns_tab_library()}</TabsTrigger>
@@ -785,7 +821,10 @@ export function CustomizeColumnsDialog({
                 <div className="space-y-1 border-t border-border/60 pt-3">
                   <SectionTitle>{m.columns_trash_title()}</SectionTitle>
                   {deletedDefinitions.map((def) => {
-                    const daysLeft = Math.max(1, Math.ceil((def.purgeAt - Date.now()) / DAY_MS))
+                    const daysLeft = Math.min(
+                      RETENTION_DAYS,
+                      Math.max(1, Math.ceil((def.purgeAt - now) / DAY_MS)),
+                    )
                     return (
                       <div key={def._id} className="flex items-center gap-2 px-1 py-1.5">
                         <ColumnTypeIcon type={def.type} />
@@ -836,25 +875,39 @@ export function CustomizeColumnsDialog({
           {deleteImpact && (
             <div className="space-y-2">
               <ul className="list-disc space-y-1 rounded-md border border-destructive/20 bg-destructive/5 py-2.5 pr-3 pl-7 text-sm">
-                <li>
-                  {deleteImpact.activities === 0
-                    ? m.columns_delete_impact_unused()
-                    : plural(
-                        deleteImpact.activities,
-                        m.columns_delete_impact_activities_one({ count: deleteImpact.activities }),
-                        m.columns_delete_impact_activities_other({
-                          count: deleteImpact.activities,
-                        }),
-                      )}
-                </li>
-                {deleteImpact.values > 0 && (
-                  <li>
-                    {plural(
-                      deleteImpact.values,
-                      m.columns_delete_impact_values_one({ count: deleteImpact.values }),
-                      m.columns_delete_impact_values_other({ count: deleteImpact.values }),
-                    )}
+                {deleteImpact.counts === null ? (
+                  <li aria-busy="true">
+                    <Skeleton className="my-1 h-3.5 w-48" />
                   </li>
+                ) : (
+                  <>
+                    <li>
+                      {deleteImpact.counts.activities === 0
+                        ? m.columns_delete_impact_unused()
+                        : plural(
+                            deleteImpact.counts.activities,
+                            m.columns_delete_impact_activities_one({
+                              count: deleteImpact.counts.activitiesLabel,
+                            }),
+                            m.columns_delete_impact_activities_other({
+                              count: deleteImpact.counts.activitiesLabel,
+                            }),
+                          )}
+                    </li>
+                    {deleteImpact.counts.values > 0 && (
+                      <li>
+                        {plural(
+                          deleteImpact.counts.values,
+                          m.columns_delete_impact_values_one({
+                            count: deleteImpact.counts.valuesLabel,
+                          }),
+                          m.columns_delete_impact_values_other({
+                            count: deleteImpact.counts.valuesLabel,
+                          }),
+                        )}
+                      </li>
+                    )}
+                  </>
                 )}
                 {deleteImpact.dependents.length > 0 && (
                   <li>
@@ -879,6 +932,7 @@ export function CustomizeColumnsDialog({
             )}
             <AlertDialogAction
               variant="destructive"
+              disabled={!deleteImpact?.counts}
               onClick={() => deleteTarget && handleDeleteColumn(deleteTarget)}
             >
               {m.columns_delete_confirm()}

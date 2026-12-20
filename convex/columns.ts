@@ -1,4 +1,4 @@
-import { v } from 'convex/values'
+import { ConvexError, v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, mutation, query } from './_generated/server'
@@ -77,6 +77,47 @@ async function getColumnLimit(ctx: QueryCtx | MutationCtx, tokenIdentifier: stri
     .withIndex('by_tokenIdentifier', (q) => q.eq('tokenIdentifier', tokenIdentifier))
     .unique()
   return PLAN_LIMITS[profile?.plan ?? 'free'].maxCustomColumnsPerActivity
+}
+
+/**
+ * Show a column on an activity, enforcing the plan limit. Returns the existing
+ * link when the column is already shown. The caller has checked ownership.
+ */
+async function linkColumn(
+  ctx: MutationCtx,
+  tokenIdentifier: string,
+  activityId: Id<'activities'>,
+  columnId: Id<'columnDefinitions'>,
+  order?: number,
+) {
+  const existing = await listVisibleLinks(ctx, tokenIdentifier, activityId)
+  const already = existing.find((link) => link.columnId === columnId)
+  if (already) return already._id
+
+  const limit = await getColumnLimit(ctx, tokenIdentifier)
+  if (limit !== null && existing.length >= limit) {
+    // ConvexError: plain Error messages are redacted on production deployments.
+    throw new ConvexError({ code: 'COLUMN_LIMIT_REACHED' as const, limit })
+  }
+
+  return await ctx.db.insert('activityColumns', {
+    tokenIdentifier,
+    activityId,
+    columnId,
+    order: order ?? existing.reduce((max, link) => Math.max(max, link.order), 0) + 1,
+  })
+}
+
+async function requireOwnedActivity(
+  ctx: MutationCtx,
+  tokenIdentifier: string,
+  activityId: Id<'activities'>,
+) {
+  const activity = await ctx.db.get(activityId)
+  if (!activity || activity.tokenIdentifier !== tokenIdentifier) {
+    throw new Error('Activity not found')
+  }
+  return activity
 }
 
 function dependsOn(def: Doc<'columnDefinitions'>, columnId: Id<'columnDefinitions'>) {
@@ -193,11 +234,50 @@ export const getDefinitionUsage = query({
   },
 })
 
+/**
+ * Exact usage of one column, read through its own index so it stays correct for
+ * users whose data exceeds the `getDefinitionUsage` scan. Drives the delete
+ * confirmation. A count equal to its cap means "at least that many".
+ */
+export const getDefinitionImpact = query({
+  args: { id: v.id('columnDefinitions') },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity()
+    if (!identity) return null
+    const col = await ctx.db.get(args.id)
+    if (!col || col.tokenIdentifier !== identity.tokenIdentifier) return null
+
+    const ACTIVITY_CAP = 2000
+    const VALUE_CAP = 8000
+    const [links, values] = await Promise.all([
+      ctx.db
+        .query('activityColumns')
+        .withIndex('by_columnId', (q) => q.eq('columnId', args.id))
+        .take(ACTIVITY_CAP),
+      ctx.db
+        .query('columnValues')
+        .withIndex('by_columnId', (q) => q.eq('columnId', args.id))
+        .take(VALUE_CAP),
+    ])
+    return {
+      activityCount: links.length,
+      activityCountCapped: links.length === ACTIVITY_CAP,
+      valueCount: values.length,
+      valueCountCapped: values.length === VALUE_CAP,
+    }
+  },
+})
+
 export const createDefinition = mutation({
   args: {
     name: v.string(),
     type: v.union(v.literal('manual'), v.literal('computed')),
     formula: v.optional(formulaValidator),
+    /**
+     * Also show the new column on this activity. Done in the same transaction
+     * so hitting the plan limit leaves no stray column in the library.
+     */
+    activityId: v.optional(v.id('activities')),
     /** @deprecated ignored: every column is reusable across activities. */
     isShared: v.optional(v.boolean()),
   },
@@ -205,13 +285,20 @@ export const createDefinition = mutation({
     const identity = await requireIdentity(ctx)
     const name = args.name.trim()
     if (!name) throw new Error('Column name is required')
-    return await ctx.db.insert('columnDefinitions', {
+    if (args.activityId) {
+      await requireOwnedActivity(ctx, identity.tokenIdentifier, args.activityId)
+    }
+    const columnId = await ctx.db.insert('columnDefinitions', {
       tokenIdentifier: identity.tokenIdentifier,
       name,
       type: args.type,
       formula: args.formula,
       isShared: true,
     })
+    if (args.activityId) {
+      await linkColumn(ctx, identity.tokenIdentifier, args.activityId, columnId)
+    }
+    return columnId
   },
 })
 
@@ -280,11 +367,18 @@ export const restoreDefinition = mutation({
     }
 
     const trashed = await listTrashedDefinitions(ctx, identity.tokenIdentifier)
+    const trashedIds = new Set<string>(trashed.map((def) => def._id))
     const toRestore = new Set<Id<'columnDefinitions'>>([col._id])
     if (col.type === 'manual') {
-      // Bring back the computed columns that were deleted along with it.
+      // Bring back the computed columns that were deleted along with it, unless
+      // their other source is still deleted: those stay in the trash, where
+      // restoring them restores their sources too.
       for (const dep of trashed) {
-        if (dep.deletedAt === col.deletedAt && dependsOn(dep, col._id)) toRestore.add(dep._id)
+        if (dep.deletedAt !== col.deletedAt || !dependsOn(dep, col._id) || !dep.formula) continue
+        const sourcesAvailable = [dep.formula.left, dep.formula.right].every(
+          (operand) => operand === col._id || !trashedIds.has(operand),
+        )
+        if (sourcesAvailable) toRestore.add(dep._id)
       }
     } else if (col.formula) {
       // A computed column is useless without its sources: restore them too.
@@ -293,6 +387,23 @@ export const restoreDefinition = mutation({
       }
     }
     for (const id of toRestore) await ctx.db.patch(id, { deletedAt: undefined })
+
+    // Other columns may have taken the place of the restored ones while they
+    // were deleted. Where an activity is now over the plan limit, the restored
+    // column goes back to the library only (its values are kept).
+    const limit = await getColumnLimit(ctx, identity.tokenIdentifier)
+    if (limit !== null) {
+      for (const id of toRestore) {
+        const links = await ctx.db
+          .query('activityColumns')
+          .withIndex('by_columnId', (q) => q.eq('columnId', id))
+          .take(500)
+        for (const link of links) {
+          const visible = await listVisibleLinks(ctx, identity.tokenIdentifier, link.activityId)
+          if (visible.length > limit) await ctx.db.delete(link._id)
+        }
+      }
+    }
     return null
   },
 })
@@ -354,34 +465,18 @@ export const addColumnToActivity = mutation({
   },
   handler: async (ctx, args) => {
     const identity = await requireIdentity(ctx)
-    const [activity, col] = await Promise.all([
-      ctx.db.get(args.activityId),
-      ctx.db.get(args.columnId),
-    ])
-    if (!activity || activity.tokenIdentifier !== identity.tokenIdentifier) {
-      throw new Error('Activity not found')
-    }
+    await requireOwnedActivity(ctx, identity.tokenIdentifier, args.activityId)
+    const col = await ctx.db.get(args.columnId)
     if (!col || col.deletedAt !== undefined || col.tokenIdentifier !== identity.tokenIdentifier) {
       throw new Error('Column not found')
     }
-
-    const existing = await listVisibleLinks(ctx, identity.tokenIdentifier, args.activityId)
-    // Already shown on this activity: nothing to do.
-    const already = existing.find((link) => link.columnId === args.columnId)
-    if (already) return already._id
-
-    // Enforce plan column-per-activity limit
-    const limit = await getColumnLimit(ctx, identity.tokenIdentifier)
-    if (limit !== null && existing.length >= limit) {
-      throw new Error(`COLUMN_LIMIT_REACHED:${limit}`)
-    }
-
-    return await ctx.db.insert('activityColumns', {
-      tokenIdentifier: identity.tokenIdentifier,
-      activityId: args.activityId,
-      columnId: args.columnId,
-      order: args.order,
-    })
+    return await linkColumn(
+      ctx,
+      identity.tokenIdentifier,
+      args.activityId,
+      args.columnId,
+      args.order,
+    )
   },
 })
 
