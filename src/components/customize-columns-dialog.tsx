@@ -865,7 +865,7 @@ export function CustomizeColumnsDialog({
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {m.columns_delete_title({ name: deleteTarget?.name ?? '' })}
@@ -920,7 +920,7 @@ export function CustomizeColumnsDialog({
               </p>
             </div>
           )}
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
             {deleteImpact?.shownHere && (
               <AlertDialogAction
