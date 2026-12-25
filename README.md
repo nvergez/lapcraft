@@ -4,7 +4,7 @@
 
 # Lapcraft
 
-A browser-based tool for analyzing, editing, and crafting your activity laps. Upload GPX/TCX files, edit laps (split, merge, rename, reorder, delete), and export — all without losing any original XML data.
+A browser-based tool for analyzing, editing, and crafting your activity laps. Upload GPX/TCX files, edit laps (split, merge, rename), and export — all without losing any original XML data.
 
 ## Features
 
@@ -12,10 +12,9 @@ A browser-based tool for analyzing, editing, and crafting your activity laps. Up
 - **Split laps** — pick a trackpoint to split a lap into two
 - **Merge laps** — combine adjacent laps into one
 - **Rename laps** — inline name editing
-- **Reorder & delete laps**
 - **Undo / redo** — full undo/redo support for all lap mutations
 - **Cross-format export** — convert GPX to TCX or vice versa (lossy, with confirmation)
-- **AI chat assistant** — "Trail Companion" lets you edit activities via natural language (rename, split, merge, delete laps, manage columns); destructive actions require approval; credit-metered usage
+- **AI chat assistant** — "Trail Companion" lets you edit activities via natural language (rename, split, merge laps, manage columns); destructive actions require approval; credit-metered usage
 - **Custom columns** — add manual data columns or computed columns with formulas (divide, multiply, add, subtract) to the lap table; column definitions are shared across activities
 - **CSV export** — export lap data including custom column values
 - **Interactive map** — per-lap track visualization on an interactive map
@@ -143,7 +142,7 @@ The key is public: Vite inlines it into the client, and each tile URL gets `?key
 
 ## How It Works
 
-When a GPX or TCX file is uploaded, it is parsed into a live DOM `Document` that stays in memory for the entire editing session. Every edit operation (split, merge, rename, reorder, delete) mutates the DOM directly rather than converting to an intermediate data model. This means the exported file retains all original structure — custom extensions, metadata, and attributes pass through untouched.
+When a GPX or TCX file is uploaded, it is parsed into a live DOM `Document` that stays in memory for the entire editing session. Every edit operation (split, merge, rename) mutates the DOM directly rather than converting to an intermediate data model. This means the exported file retains all original structure — custom extensions, metadata, and attributes pass through untouched.
 
 A `revision` counter triggers React recomputation of derived state (lap handles, stats) after each mutation.
 

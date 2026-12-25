@@ -7,9 +7,10 @@
 // verify-run.tcx  TCX, activity name "Verify Morning Run", 3 laps x 60 trackpoints
 //                 (5 s apart, ~1 km per lap), heart rate 140/150/160, cadence, altitude
 //                 climbing / flat / descending. Laps show as "Lap 1".."Lap 3".
-// verify-ride.gpx GPX, 2 <trk> laps named "Climb" and "Descent", 40 trkpt each, with
-//                 time and elevation. The app names a GPX activity after the first
-//                 <trk><name>, so the activity is called "Climb".
+// verify-ride.gpx GPX 1.1, 2 <trk> laps named "Climb" and "Descent", 40 trkpt each, with
+//                 time and elevation, and no file-level <metadata><name> (like Strava
+//                 and Garmin exports), so the activity is named after the first track:
+//                 "Climb". Renaming the activity writes <metadata><name>.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -101,7 +102,6 @@ ${pts.join('\n')}
   }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="lapcraft-verify" xmlns="http://www.topografix.com/GPX/1/1">
-  <metadata><name>Verify Ride</name></metadata>
 ${trk('Climb', (i) => 500 + i * 4)}
 ${trk('Descent', (i) => 656 - i * 4)}
 </gpx>

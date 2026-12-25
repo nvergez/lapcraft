@@ -19,13 +19,13 @@ No test framework is configured.
 
 ### DOM-First Lossless Editing
 
-The core design decision: the uploaded XML file is kept as a live DOM `Document` throughout the editing session. All mutations (delete, split, merge, rename, reorder laps) operate directly on this DOM. This preserves the original XML structure and unknown elements/attributes on export, enabling lossless round-trip editing. A `revision` counter bumps after each mutation to trigger React recomputation of derived state via `useMemo`. An undo/redo manager (`src/utils/undo-manager.ts`) tracks DOM mutation history.
+The core design decision: the uploaded XML file is kept as a live DOM `Document` throughout the editing session. All mutations (split, merge, rename laps, rename activity) operate directly on this DOM. This preserves the original XML structure and unknown elements/attributes on export, enabling lossless round-trip editing. A `revision` counter bumps after each mutation to trigger React recomputation of derived state via `useMemo`. An undo/redo manager (`src/utils/undo-manager.ts`) tracks DOM mutation history.
 
 Cross-format export (GPX→TCX or TCX→GPX) is lossy and requires user confirmation.
 
 ### AI Chat Assistant
 
-"Trail Companion" — a conversational AI agent (`src/components/activity-chat.tsx`) that can edit activities via natural language. Uses AI SDK with streaming text and 12 tools: `renameActivity`, `renameLap`, `deleteLap`, `splitLap`, `mergeLaps`, `getLapDetails`, `getColumns`, `toggleBuiltinColumn`, `addCustomColumn`, `removeCustomColumn`, `setCustomColumnValue`. Non-destructive tools auto-execute; mutations require user approval. Server endpoint at `src/routes/api/chat.ts`. Tool definitions in `src/lib/tools/activity-tools.ts`. Each chat turn and tool call costs credits (defined in `src/routes/api/chat.ts`).
+"Trail Companion" — a conversational AI agent (`src/components/activity-chat.tsx`) that can edit activities via natural language. Uses AI SDK with streaming text and 10 tools: `renameActivity`, `renameLap`, `splitLap`, `mergeLaps`, `getLapDetails`, `getColumns`, `toggleBuiltinColumn`, `addCustomColumn`, `removeCustomColumn`, `setCustomColumnValue`. Non-destructive tools auto-execute; mutations require user approval. Server endpoint at `src/routes/api/chat.ts`. Tool definitions in `src/lib/tools/activity-tools.ts`. Each chat turn and tool call costs credits (defined in `src/routes/api/chat.ts`).
 
 ### Custom Columns & CSV Export
 
@@ -74,7 +74,7 @@ English and French translations via Paraglide.js. Message files in `messages/en.
 ### Key Files
 
 - `src/utils/dom-model.ts` — `ActivityDocument` (DOM wrapper) and `LapHandle` (UI lap representation) interfaces
-- `src/utils/dom-operations.ts` — All DOM mutations: `parseToDocument()`, `deleteLap()`, `splitLap()`, `mergeLaps()`, `reorderLaps()`, `exportOriginal()`
+- `src/utils/dom-operations.ts` — All DOM mutations: `parseToDocument()`, `splitLap()`, `mergeLaps()`, `renameLap()`, `renameActivity()`, `exportOriginal()`
 - `src/utils/gpx-parser.ts` — GPX/TCX parsing to data structures, stats computation (haversine), cross-format export (`exportGpx()`, `exportTcx()`)
 - `src/utils/undo-manager.ts` — DOM mutation undo/redo history
 - `src/utils/custom-columns.ts` — Formula evaluation, operand resolution, column sorting
@@ -86,7 +86,7 @@ English and French translations via Paraglide.js. Message files in `messages/en.
 - `src/components/split-dialog.tsx` — Interactive split point selector
 - `src/components/activity-chat.tsx` — AI chat assistant (Trail Companion)
 - `src/components/customize-columns-dialog.tsx` — Custom column management
-- `src/lib/tools/activity-tools.ts` — AI tool definitions (12 tools with Zod schemas)
+- `src/lib/tools/activity-tools.ts` — AI tool definitions (10 tools with Zod schemas)
 - `convex/schema.ts` — Database schema (activities, columnDefinitions, activityColumns, columnValues, stravaConnections, userProfiles, creditTransactions)
 - `convex/activities.ts` — Activity CRUD operations (with plan limit enforcement)
 - `convex/columns.ts` — Custom column CRUD, linking, and value storage (with plan limit enforcement)

@@ -45,7 +45,14 @@ export function parseToDocument(xml: string): ActivityDocument {
   const sourceFormat = detectFormat(doc)
   const name = extractName(doc, sourceFormat)
 
-  const actDoc: ActivityDocument = { doc, sourceFormat, name, lapNames: new Map() }
+  const actDoc: ActivityDocument = {
+    doc,
+    sourceFormat,
+    name,
+    lapNames: new Map(),
+    xmlDeclaration: readXmlDeclaration(xml),
+    xmlTrailingWhitespace: /\s*$/.exec(xml)?.[0],
+  }
 
   const laps = getLapElements(actDoc)
   const usedIds = new Set<string>()
@@ -67,6 +74,15 @@ export function parseToDocument(xml: string): ActivityDocument {
   return actDoc
 }
 
+/**
+ * The source's XML declaration, with the encoding set to UTF-8: exports are written as
+ * UTF-8, so keeping e.g. ISO-8859-1 would mislabel the bytes.
+ */
+function readXmlDeclaration(xml: string): string | undefined {
+  const match = /^\uFEFF?\s*(<\?xml\s[^?]*\?>)/.exec(xml)
+  return match?.[1].replace(/encoding\s*=\s*(["'])[^"']*\1/, 'encoding="UTF-8"')
+}
+
 function detectFormat(doc: Document): 'gpx' | 'tcx' {
   if (doc.getElementsByTagName('TrainingCenterDatabase').length > 0) return 'tcx'
   if (doc.getElementsByTagName('gpx').length > 0) return 'gpx'
@@ -75,8 +91,12 @@ function detectFormat(doc: Document): 'gpx' | 'tcx' {
 
 function extractName(doc: Document, format: 'gpx' | 'tcx'): string {
   if (format === 'gpx') {
-    const nameEl = doc.querySelector('trk > name') || doc.querySelector('metadata > name')
-    return nameEl?.textContent || 'Unnamed Track'
+    const firstTrk = findDirectChild(doc.documentElement, 'trk')
+    return (
+      findGpxFileNameElement(doc)?.textContent ||
+      (firstTrk && getDirectChildText(firstTrk, 'name')) ||
+      'Unnamed Track'
+    )
   }
   const activity = doc.getElementsByTagName('Activity')[0]
   if (!activity) throw new Error('No Activity found in TCX file')
@@ -224,6 +244,47 @@ function setOrCreateNotes(parent: Element, text: string, insertBefore: Node | nu
   notes.textContent = text
 }
 
+// --- GPX activity name ---
+//
+// A GPX activity's name is the file-level name: <metadata><name> in GPX 1.1, the root
+// <name> in GPX 1.0. Files without one (Strava and Garmin exports) are named after
+// their first track until the first rename writes a file-level name, so renaming the
+// activity never renames lap 1, and renaming lap 1 never renames the activity.
+
+function findGpxFileNameElement(doc: Document): Element | null {
+  const root = doc.documentElement
+  const metadata = findDirectChild(root, 'metadata')
+  return (metadata && findDirectChild(metadata, 'name')) ?? findDirectChild(root, 'name')
+}
+
+function setGpxFileName(doc: Document, name: string): void {
+  const existing = findGpxFileNameElement(doc)
+  if (existing) {
+    existing.textContent = name
+    return
+  }
+  const root = doc.documentElement
+  const create = (tag: string) =>
+    root.namespaceURI ? doc.createElementNS(root.namespaceURI, tag) : doc.createElement(tag)
+  const nameEl = create('name')
+  nameEl.textContent = name
+  const isGpx10 =
+    root.getAttribute('version') === '1.0' ||
+    root.namespaceURI === 'http://www.topografix.com/GPX/1/0'
+  if (isGpx10) {
+    // GPX 1.0 has no <metadata>; <name> is the first child of <gpx>.
+    root.insertBefore(nameEl, root.firstChild)
+    return
+  }
+  // GPX 1.1: <metadata> is the first child of <gpx>, <name> the first child of <metadata>.
+  let metadata = findDirectChild(root, 'metadata')
+  if (!metadata) {
+    metadata = create('metadata')
+    root.insertBefore(metadata, root.firstChild)
+  }
+  metadata.insertBefore(nameEl, metadata.firstChild)
+}
+
 // --- TCX lap names ---
 //
 // TCX has no lap-name element. Lapcraft stores a lap's name in the lap's <Notes>
@@ -305,6 +366,9 @@ export function renameLap(actDoc: ActivityDocument, lapId: string, name: string)
   if (actDoc.sourceFormat === 'gpx') {
     const el = findLapElement(actDoc, lapId)
     if (!el) return
+    // An activity named after its first track keeps that name: write it to the file
+    // level before the track's own name changes.
+    if (!findGpxFileNameElement(actDoc.doc)) setGpxFileName(actDoc.doc, actDoc.name)
     // Find or create direct child <name>
     let nameEl: Element | null = null
     for (let i = 0; i < el.childNodes.length; i++) {
@@ -331,14 +395,9 @@ export function renameLap(actDoc: ActivityDocument, lapId: string, name: string)
 export function renameActivity(actDoc: ActivityDocument, name: string): void {
   actDoc.name = name
   if (actDoc.sourceFormat === 'gpx') {
-    // Update <trk><name> or <metadata><name>
-    const nameEl =
-      actDoc.doc.querySelector('trk > name') || actDoc.doc.querySelector('metadata > name')
-    if (nameEl) {
-      nameEl.textContent = name
-    }
+    // The file-level name, never a track's: tracks are laps.
+    setGpxFileName(actDoc.doc, name)
   } else {
-    // TCX: update <Activity><Notes>
     // TCX: update <Activity><Notes>, a direct child after the last <Lap> (schema order).
     const activity = actDoc.doc.getElementsByTagName('Activity')[0]
     if (activity) {
@@ -639,5 +698,7 @@ export function exportOriginal(actDoc: ActivityDocument): string {
     allElements[i].removeAttribute('data-lap-id')
   }
   const serializer = new XMLSerializer()
-  return serializer.serializeToString(clone)
+  const body = serializer.serializeToString(clone)
+  const declaration = actDoc.xmlDeclaration ? `${actDoc.xmlDeclaration}\n` : ''
+  return `${declaration}${body}${actDoc.xmlTrailingWhitespace ?? ''}`
 }

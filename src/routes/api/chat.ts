@@ -16,7 +16,6 @@ const TOOL_COSTS: Record<string, number> = {
   getColumns: 0,
   renameActivity: 1,
   renameLap: 1,
-  deleteLap: 1,
   splitLap: 2,
   mergeLaps: 2,
   toggleBuiltinColumn: 1,

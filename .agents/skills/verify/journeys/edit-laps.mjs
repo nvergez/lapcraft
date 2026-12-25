@@ -131,4 +131,34 @@ export default async ({ page, step, check, note, fixtures, url }) => {
   await page.locator(row(2, 'Descent renamed')).waitFor()
   await step('gpx-after-reload')
   check(true, 'GPX lap rename survived reload')
+
+  // --- GPX activity name and lap 1 name are independent --------------------------------
+  // The fixture has no <metadata><name>, so the activity starts named after track 1.
+  await page.locator('role=button[name="Rename activity"]').click()
+  const title = page.locator('role=main >> role=textbox')
+  await title.fill('Saturday Ride')
+  await title.press('Enter')
+  await page.locator('role=heading[name="Saturday Ride"]').waitFor()
+  await step('gpx-after-activity-rename')
+  check(await page.locator(row(1, 'Climb')).isVisible(), 'renaming the activity keeps lap 1 "Climb"')
+  await menu(1, 'Climb', 'Rename')
+  await input.fill('Hill repeats')
+  await input.press('Enter')
+  await page.locator(row(1, 'Hill repeats')).waitFor()
+  check(
+    await page.locator('role=heading[name="Saturday Ride"]').isVisible(),
+    'renaming lap 1 keeps the activity name',
+  )
+  await settle()
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator(row(1, 'Hill repeats')).waitFor()
+  await step('gpx-names-after-reload')
+  check(
+    await page.locator('role=heading[name="Saturday Ride"]').isVisible(),
+    'after reload the heading is still "Saturday Ride"',
+  )
+  check(
+    await page.locator('role=link[name=/Saturday Ride/]').count() > 0,
+    'sidebar (stored activity name) shows "Saturday Ride"',
+  )
 }

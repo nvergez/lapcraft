@@ -8,7 +8,7 @@ On an activity page the user reshapes laps from the lap table: split a lap into 
 - `laps-split-manual` splits at a chosen trackpoint ("Manual" mode, `#split-point` slider).
 - `laps-merge` merges a lap with the next one ("Merge with next"; not offered on the last lap).
 - `laps-rename` renames a lap inline (row menu "Rename", Enter commits, Escape cancels).
-- `laps-rename-activity` renames the activity (the "Rename activity" button next to the title).
+- `laps-rename-activity` renames the activity (the "Rename activity" button next to the title). On GPX the activity name and lap 1's name are independent.
 - `laps-undo-redo` reverts and reapplies edits (toolbar buttons, Ctrl+Z / Ctrl+Shift+Z).
 - `laps-persist` saves each edit: after a reload the lap structure, the lap names, and the activity totals match what was shown.
 - `laps-totals` keeps the activity's distance, duration, and calories unchanged through split and merge.
@@ -26,13 +26,13 @@ Preconditions:
 
 - Signed in (run `journeys/sign-up.mjs`), with fewer than 9 activities (the journey imports 2).
 
-- **Whole flow.** Run `$S browser run .agents/skills/verify/journeys/edit-laps.mjs`. `edit-laps/journey.log` ends `PASS edit-laps`, with 10 numbered steps (png + aria) from `01-tcx-imported` to `10-gpx-after-reload`. It asserts that totals stay `3.01 km`, `15m 00s`, and `225` cal through split, merge, and reload, and that the TCX names `Lap 1 | Lap 2 (1) | Lap 2 (2) | Cooldown` survive a reload.
+- **Whole flow.** Run `$S browser run .agents/skills/verify/journeys/edit-laps.mjs`. `edit-laps/journey.log` ends `PASS edit-laps`, with 12 numbered steps (png + aria) from `01-tcx-imported` to `12-gpx-names-after-reload`. It asserts that totals stay `3.01 km`, `15m 00s`, and `225` cal through split, merge, and reload, and that the TCX names `Lap 1 | Lap 2 (1) | Lap 2 (2) | Cooldown` survive a reload. On GPX, renaming the activity to "Saturday Ride" keeps lap 1 "Climb", and renaming lap 1 to "Hill repeats" keeps the activity name, in the heading and in the sidebar after a reload.
 - **Split.** On row 2, run `$S browser click 'role=row[name=/^2 Lap 2 /] >> role=button'`, then `$S browser click 'role=menuitem[name="Split"]'`. Dialog "Split “Lap 2”" shows "60 points, 1.00 km." Run `$S browser click 'role=button[name="Split into 2"]'`: the toast reads "Lap split into 2 parts", rows 2–3 are "Lap 2 (1)" / "Lap 2 (2)", and the footer is `4 laps` with the same `3.01 km` / `15m 00s` / `225` cal as before.
 - **Merge.** Run `$S browser click 'role=row[name=/^1 Lap 1 /] >> role=button'`, then `$S browser click 'role=menuitem[name="Merge with next"]'`. The toast reads "Laps merged", row 1 is "Lap 1 + Lap 2 (1)", and the footer is `3 laps`.
 - **Undo.** Run `$S browser click 'role=button[name="Undo (Ctrl+Z)"]'`. The footer is back to `4 laps`, and "Redo (Ctrl+Shift+Z)" is enabled.
 - **Persisted structure.** Wait about 1.5 s, run `$S browser open "$($S browser url)"`, then `$S browser wait 'role=row[name=/^4 laps /]'`. Then `$S convex data activities --format jsonl` shows that activity with `"lapCount":4`.
 - **GPX rename.** On the "Climb" activity, run `$S browser click 'role=row[name=/^2 Descent /] >> role=button'`, `$S browser click 'role=menuitem[name="Rename"]'`, `$S browser fill 'role=table >> role=textbox' 'Descent renamed'`, and `$S browser press Enter 'role=table >> role=textbox'`. After a reload, `role=row[name=/^2 Descent renamed /]` is visible.
-- **Rename activity.** Run `$S browser click 'role=button[name="Rename activity"]'` and use `$S browser aria 'main'` to find the input. Fill it, press Enter, and the heading shows the new name. After a reload it persists, and so does `convex data activities` `name`.
+- **Rename activity.** Run `$S browser click 'role=button[name="Rename activity"]'`, `$S browser fill 'role=main >> role=textbox' 'Saturday Ride'`, and `$S browser press Enter 'role=main >> role=textbox'`. The heading shows the new name, and on GPX lap 1 keeps its name. After a reload the name persists, in the heading, the sidebar, and `convex data activities` `name`.
 - **Proof.** Keep the journey's `edit-laps/` folder, plus the `convex data activities` output saved next to it (`$S convex data activities --format jsonl > "$EVIDENCE_DIR/edit-laps/activities.jsonl"`).
 
 ## Gotchas
