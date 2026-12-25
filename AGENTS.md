@@ -44,3 +44,5 @@ When working on Convex code, **always read `convex/_generated/ai/guidelines.md` 
 Convex agent skills for common tasks can be installed by running `npx convex ai-files install`.
 
 <!-- convex-ai-end -->
+
+Of the Convex agent skills, `convex-auth` (Convex Auth) and `convex-billing` (`@convex-dev/stripe`) do not apply to this app: auth is Better Auth (`convex/auth.ts`, `convex/betterAuth/`) and billing is the app's own Stripe integration (`convex/stripe.ts`, `src/routes/api/stripe/`). Don't follow them here.
