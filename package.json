@@ -5,7 +5,7 @@
   "sideEffects": false,
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
+    "dev": "node scripts/compile-i18n.mjs && vite dev",
     "convex:dev": "convex dev",
     "convex:codegen": "convex codegen",
     "convex:snapshot-prod": "./scripts/snapshot-prod-to-dev.sh",
