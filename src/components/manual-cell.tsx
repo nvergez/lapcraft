@@ -58,10 +58,13 @@ export function ManualCell({
     const up = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey)
     if (!down && !up) return
     e.preventDefault()
-    const at = (r: number, c: number) =>
-      input.closest('table')?.querySelector<HTMLInputElement>(`[data-manual-cell="${r}:${c}"]`)
-    const target =
-      at(row + (down ? 1 : -1), col) ?? (e.key === 'Enter' && down ? at(0, col + 1) : null)
+    const column = (c: number) => [
+      ...(input
+        .closest('table')
+        ?.querySelectorAll<HTMLInputElement>(`[data-manual-cell$=":${c}"]`) ?? []),
+    ]
+    const wrapped = down ? column(col + 1).at(0) : column(col - 1).at(-1)
+    const target = column(col)[row + (down ? 1 : -1)] ?? (e.key === 'Enter' ? wrapped : undefined)
     if (target) target.focus()
     else if (e.key === 'Enter') input.blur()
   }

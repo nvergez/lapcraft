@@ -410,7 +410,8 @@ export function LapTable({
             const lap = info.row.original
             if (def.type === 'manual') {
               const { rows } = info.table.getRowModel()
-              const row = rows.indexOf(info.row)
+              // By id: sorting clones the rows, so the object itself is not in there.
+              const row = rows.findIndex((r) => r.id === info.row.id)
               const col = manualColumnIds.indexOf(def._id)
               return (
                 <ManualCell

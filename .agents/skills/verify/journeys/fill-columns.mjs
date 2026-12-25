@@ -80,8 +80,8 @@ export default async ({ page, step, check, fixtures, url }) => {
   await cells.first().click()
   await paste('7\n\n8,5\n9\n')
   await expectValues('7|4.5|8.5', 'a pasted list fills down and a blank line leaves its lap alone')
-  await page.locator('text=2 values pasted').waitFor()
-  await page.locator('text=1 cells skipped').waitFor()
+  await page.locator('text=Values pasted: 2').waitFor()
+  await page.locator('text=Cells skipped: 1').waitFor()
   await step('pasted')
   await reload()
   await expectValues('7|4.5|8.5', 'pasted values survive a reload')
@@ -98,5 +98,25 @@ export default async ({ page, step, check, fixtures, url }) => {
   await reload()
   await expectValues('7||8.5', 'clearing a cell empties it for good')
 
+  // Descending by average HR: Lap 3, Lap 2, Lap 1. Sorting clones the rows, which once sent
+  // pasted values to the wrong lap.
+  const sortByHr = page.locator('role=columnheader[name=/Avg HR/] >> role=button')
+  const names = () => page.locator('tbody tr td:nth-child(2)').allInnerTexts()
+  const before = (await names()).join('|')
+  for (let i = 0; i < 2 && (await names()).join('|') === before; i++) await sortByHr.click()
+  const [first, second, third] = await names()
+  check([first, second, third].join('|') !== before, `the table is sorted (${first}, ${second}, ${third})`)
+  await cells.first().click()
+  await paste('10\n20\n30')
+  await expectValues('10|20|30', 'pasting in a sorted table follows the displayed order')
+  await cells.nth(1).click() // leave the first cell, so clicking it selects its value again
+  await cells.first().click()
+  await page.keyboard.type('11')
+  await page.keyboard.press('Enter')
+  check((await focused()) === '1:0', 'Enter moves down in a sorted table')
+  await reload()
+  const cell = (name) => page.locator(`role=textbox[name="RPE, ${name}"]`).inputValue()
+  const saved = [await cell(first), await cell(second), await cell(third)].join('|')
+  check(saved === '11|20|30', `each value was saved on the lap it was pasted on (${saved})`)
   await step('final')
 }
