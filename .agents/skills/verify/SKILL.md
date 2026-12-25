@@ -87,7 +87,7 @@ Selectors are Playwright selector strings, and actions are strict: two matches i
 
 1. `role=<role>[name="<accessible name>"]`, taken from `aria` output
 2. element ids that exist in the source (`#auth-email`, `#auth-password`, `#auth-name`, `#col-name`, `#split-point`, `#num-parts`)
-3. `title` attributes (`button[title="Click to edit"]`)
+3. `title` attributes (`button[title="Undo (Ctrl+Z)"]`)
 
 Never use coordinates. UI strings come from `messages/en.json`; the app runs in English under `/en`.
 
@@ -103,6 +103,7 @@ The browser, page, and session persist between commands. Each command reconnects
 Shipped journeys are in `journeys/`:
 
 - `sign-up.mjs [email] [password]` creates an account through the form. It is the precondition for everything behind auth, because each instance starts with an empty database.
+- `fill-columns.mjs` creates a manual column on a fresh activity, then types, pastes, undoes and rejects values.
 - `edit-laps.mjs` imports both fixtures, then does split, merge, undo, and rename, each with a reload-persistence check.
 
 Write a new journey next to them when you map a new flow.

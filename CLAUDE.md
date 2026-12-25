@@ -31,7 +31,7 @@ Cross-format export (GPX→TCX or TCX→GPX) is lossy and requires user confirma
 
 Users can add custom data columns to the lap table (`src/components/customize-columns-dialog.tsx`):
 
-- **Manual columns**: user-input values per lap
+- **Manual columns**: user-input values per lap, typed in always-editable cells (`src/components/manual-cell.tsx`) that save when they lose focus; Enter goes down, and pasting several lines fills downwards
 - **Computed columns**: formulas using built-in stats and manual columns as operands (divide, multiply, add, subtract, divideby)
 
 Column definitions form a per-user library, reusable on every activity (`isShared` is a legacy field, no longer read). The dialog has two tabs: "This activity" only shows/hides columns (hiding keeps the typed values), "My columns" is where columns are created, edited, marked as default for new activities, and deleted. Deleting is a soft delete (`deletedAt`), restorable for 30 days until the daily purge in `convex/crons.ts`; every query on `columnDefinitions` must ignore deleted ones. CSV export (`src/utils/csv-export.ts`) includes all lap data plus custom column values.

@@ -1,15 +1,15 @@
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import {
   flexRender,
   getCoreRowModel,
   getSortedRowModel,
   useReactTable,
+  type Cell,
   type SortingState,
   type ColumnDef,
   type VisibilityState,
 } from '@tanstack/react-table'
 import type { LapHandle } from '~/utils/dom-model'
-import type { Id } from '../../convex/_generated/dataModel'
 import {
   formatDistance,
   formatDuration,
@@ -25,6 +25,7 @@ import {
   getSortedActivityColumns,
   getManualValuesForLap,
 } from '~/utils/custom-columns'
+import { planPaste, type ColumnValueEdit } from '~/utils/manual-cells'
 import {
   Table,
   TableHeader,
@@ -43,6 +44,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '~/components/ui/dropdown-menu'
+import { ManualCell } from './manual-cell'
 import { SplitDialog } from './split-dialog'
 import {
   MoreHorizontal,
@@ -53,14 +55,14 @@ import {
   ArrowUp,
   ArrowDown,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import * as m from '~/paraglide/messages.js'
 
 export interface CustomColumnConfig {
   definitions: ColumnDefinition[]
   activityColumns: ActivityColumn[]
   values: ColumnValue[]
-  onSetValue: (columnId: Id<'columnDefinitions'>, lapId: string, value: number) => void
-  onClearValue: (columnId: Id<'columnDefinitions'>, lapId: string) => void
+  onSetValues: (edits: ColumnValueEdit[]) => Promise<unknown>
 }
 
 interface LapTableProps {
@@ -101,68 +103,14 @@ function SortableHeader({
   )
 }
 
-function InlineNumberInput({
-  value,
-  onCommit,
-  onClear,
-}: {
-  value: number | undefined
-  onCommit: (v: number) => void
-  onClear: () => void
-}) {
-  const [editing, setEditing] = useState(false)
-  const [text, setText] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    if (editing && inputRef.current) {
-      inputRef.current.focus()
-      inputRef.current.select()
-    }
-  }, [editing])
-
-  function startEdit() {
-    setText(value != null ? String(value) : '')
-    setEditing(true)
-  }
-
-  function commit() {
-    const trimmed = text.trim()
-    if (trimmed === '') {
-      onClear()
-    } else {
-      const num = Number(trimmed)
-      if (!isNaN(num)) onCommit(num)
-    }
-    setEditing(false)
-  }
-
-  if (editing) {
-    return (
-      <Input
-        ref={inputRef}
-        type="number"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit()
-          if (e.key === 'Escape') setEditing(false)
-        }}
-        onBlur={commit}
-        className="h-6 w-20 text-xs tabular-nums text-right px-1.5"
-      />
-    )
-  }
-
-  return (
-    <button
-      onClick={startEdit}
-      className="tabular-nums text-sm min-w-[3rem] text-right block w-full hover:bg-muted/50 rounded px-1 py-0.5 transition-colors"
-      title={m.table_click_to_edit()}
-    >
-      {value != null ? value : <span className="text-muted-foreground/40">—</span>}
-    </button>
-  )
+/**
+ * Calls the cell renderer instead of mounting it as a component, as flexRender
+ * does. The renderers are rebuilt on every value change, and a new component
+ * type would remount the cell and drop the focus while the user is typing.
+ */
+function renderCell(cell: Cell<LapHandle, unknown>) {
+  const { cell: render } = cell.column.columnDef
+  return typeof render === 'function' ? render(cell.getContext()) : render
 }
 
 export function LapTable({
@@ -249,6 +197,41 @@ export function LapTable({
         ? getSortedActivityColumns(customColumns.activityColumns, customColumns.definitions)
         : [],
     [customColumns],
+  )
+
+  const manualColumnIds = useMemo(
+    () => sortedCustomCols.filter(({ def }) => def.type === 'manual').map(({ def }) => def._id),
+    [sortedCustomCols],
+  )
+
+  const pasteValues = useCallback(
+    async (block: string[][], lapIds: string[], columnIds: typeof manualColumnIds) => {
+      if (!customColumns) return
+      const { edits, skipped } = planPaste(block, lapIds, columnIds)
+      if (edits.length === 0) {
+        toast.error(m.table_paste_nothing())
+        return
+      }
+      const previous = edits.map((edit) => ({
+        ...edit,
+        value: valueLookup.get(edit.columnId)?.get(edit.lapId) ?? null,
+      }))
+      const write = async (values: ColumnValueEdit[]) => {
+        try {
+          await customColumns.onSetValues(values)
+          return true
+        } catch {
+          toast.error(m.table_value_save_failed())
+          return false
+        }
+      }
+      if (!(await write(edits))) return
+      toast.success(m.table_values_pasted({ count: String(edits.length) }), {
+        description: skipped > 0 ? m.table_paste_skipped({ count: String(skipped) }) : undefined,
+        action: { label: m.columns_undo(), onClick: () => void write(previous) },
+      })
+    },
+    [customColumns, valueLookup],
   )
 
   // Column definitions use plain objects (not createColumnHelper) to avoid
@@ -426,12 +409,26 @@ export function LapTable({
           cell: (info) => {
             const lap = info.row.original
             if (def.type === 'manual') {
-              const val = valueLookup.get(def._id)?.get(lap.id)
+              const { rows } = info.table.getRowModel()
+              const row = rows.indexOf(info.row)
+              const col = manualColumnIds.indexOf(def._id)
               return (
-                <InlineNumberInput
-                  value={val}
-                  onCommit={(v) => customColumns?.onSetValue(def._id, lap.id, v)}
-                  onClear={() => customColumns?.onClearValue(def._id, lap.id)}
+                <ManualCell
+                  key={lap.id}
+                  value={valueLookup.get(def._id)?.get(lap.id)}
+                  row={row}
+                  col={col}
+                  label={`${def.name}, ${lap.name}`}
+                  onSave={async (value) =>
+                    customColumns?.onSetValues([{ columnId: def._id, lapId: lap.id, value }])
+                  }
+                  onPasteBlock={(block) =>
+                    void pasteValues(
+                      block,
+                      rows.slice(row).map((r) => r.original.id),
+                      manualColumnIds.slice(col),
+                    )
+                  }
                 />
               )
             }
@@ -492,6 +489,8 @@ export function LapTable({
       cancelEditing,
       onMerge,
       sortedCustomCols,
+      manualColumnIds,
+      pasteValues,
       valueLookup,
       customColumns,
     ],
@@ -636,7 +635,7 @@ export function LapTable({
                         key={cell.id}
                         className={`text-sm ${align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : ''} ${stickyClass}`}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        {renderCell(cell)}
                       </TableCell>
                     )
                   })}

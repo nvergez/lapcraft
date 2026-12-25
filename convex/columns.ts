@@ -522,71 +522,58 @@ export const listValues = query({
   },
 })
 
-export const setValue = mutation({
+/** Write manual values, `null` emptying the cell. All edits apply, or none. */
+export const setValues = mutation({
   args: {
     activityId: v.id('activities'),
-    columnId: v.id('columnDefinitions'),
-    lapId: v.string(),
-    value: v.number(),
+    edits: v.array(
+      v.object({
+        columnId: v.id('columnDefinitions'),
+        lapId: v.string(),
+        value: v.union(v.number(), v.null()),
+      }),
+    ),
   },
   handler: async (ctx, args) => {
-    const identity = await requireIdentity(ctx)
+    const { tokenIdentifier } = await requireIdentity(ctx)
+    await requireOwnedActivity(ctx, tokenIdentifier, args.activityId)
 
     // A deleted column keeps its values as they were for a possible restore,
     // and a purged one must not get new values nobody would ever clean up.
-    const col = await ctx.db.get(args.columnId)
-    if (!col || col.deletedAt !== undefined || col.tokenIdentifier !== identity.tokenIdentifier) {
-      throw new Error('Column not found')
+    for (const columnId of new Set(args.edits.map((edit) => edit.columnId))) {
+      const col = await ctx.db.get(columnId)
+      if (!col || col.deletedAt !== undefined || col.tokenIdentifier !== tokenIdentifier) {
+        throw new Error('Column not found')
+      }
     }
 
-    const match = await ctx.db
-      .query('columnValues')
-      .withIndex('by_tokenIdentifier_and_activityId_and_columnId_and_lapId', (q) =>
-        q
-          .eq('tokenIdentifier', identity.tokenIdentifier)
-          .eq('activityId', args.activityId)
-          .eq('columnId', args.columnId)
-          .eq('lapId', args.lapId),
-      )
-      .first()
+    for (const { columnId, lapId, value } of args.edits) {
+      const match = await ctx.db
+        .query('columnValues')
+        .withIndex('by_tokenIdentifier_and_activityId_and_columnId_and_lapId', (q) =>
+          q
+            .eq('tokenIdentifier', tokenIdentifier)
+            .eq('activityId', args.activityId)
+            .eq('columnId', columnId)
+            .eq('lapId', lapId),
+        )
+        .first()
 
-    if (match) {
-      await ctx.db.patch(match._id, { value: args.value })
-    } else {
-      await ctx.db.insert('columnValues', {
-        tokenIdentifier: identity.tokenIdentifier,
-        activityId: args.activityId,
-        columnId: args.columnId,
-        lapId: args.lapId,
-        value: args.value,
-      })
+      if (value === null) {
+        if (match) await ctx.db.delete(match._id)
+      } else if (match) {
+        await ctx.db.patch(match._id, { value })
+      } else {
+        await ctx.db.insert('columnValues', {
+          tokenIdentifier,
+          activityId: args.activityId,
+          columnId,
+          lapId,
+          value,
+        })
+      }
     }
-  },
-})
-
-export const clearValue = mutation({
-  args: {
-    activityId: v.id('activities'),
-    columnId: v.id('columnDefinitions'),
-    lapId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const identity = await requireIdentity(ctx)
-
-    const match = await ctx.db
-      .query('columnValues')
-      .withIndex('by_tokenIdentifier_and_activityId_and_columnId_and_lapId', (q) =>
-        q
-          .eq('tokenIdentifier', identity.tokenIdentifier)
-          .eq('activityId', args.activityId)
-          .eq('columnId', args.columnId)
-          .eq('lapId', args.lapId),
-      )
-      .first()
-
-    if (match) {
-      await ctx.db.delete(match._id)
-    }
+    return null
   },
 })
 
