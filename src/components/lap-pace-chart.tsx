@@ -26,8 +26,10 @@ interface BarData {
 }
 
 function paceTickFormatter(value: number): string {
-  const mins = Math.floor(value / 60)
-  const secs = Math.round(value % 60)
+  // Round to whole seconds before splitting, so 299.6 s reads 5:00, not 4:60.
+  const totalSecs = Math.round(value)
+  const mins = Math.floor(totalSecs / 60)
+  const secs = totalSecs % 60
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 

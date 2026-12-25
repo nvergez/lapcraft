@@ -118,8 +118,10 @@ function downsample(points: ChartPoint[], maxPoints: number): ChartPoint[] {
 }
 
 function formatPace(value: number): string {
-  const mins = Math.floor(value)
-  const secs = Math.round((value - mins) * 60)
+  // Round to whole seconds before splitting, so 4.995 min reads 5:00, not 4:60.
+  const totalSecs = Math.round(value * 60)
+  const mins = Math.floor(totalSecs / 60)
+  const secs = totalSecs % 60
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
