@@ -1,8 +1,10 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { toast } from 'sonner'
 import { useQuery, useMutation } from 'convex/react'
+import type { OptimisticLocalStore } from 'convex/browser'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
+import type { ColumnValueEdit } from '~/utils/manual-cells'
 import type { ActivityDocument, LapHandle } from '~/utils/dom-model'
 import {
   exportGpx,
@@ -88,6 +90,35 @@ function downloadFile(content: string, filename: string, mimeType: string) {
 
 function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9-_]/g, '_')
+}
+
+/** Show typed values at once, so cells don't flash their old value while saving. */
+function applyValuesLocally(
+  store: OptimisticLocalStore,
+  { activityId, edits }: { activityId: Id<'activities'>; edits: ColumnValueEdit[] },
+) {
+  const current = store.getQuery(api.columns.listValues, { activityId })
+  if (!current) return
+  const cellKey = (cell: { columnId: string; lapId: string }) => `${cell.columnId}:${cell.lapId}`
+  const edited = new Set(edits.map(cellKey))
+  const written = edits.flatMap(({ value, ...cell }) =>
+    value === null
+      ? []
+      : [
+          {
+            _id: `optimistic:${cellKey(cell)}` as Id<'columnValues'>,
+            _creationTime: 0,
+            tokenIdentifier: '',
+            activityId,
+            ...cell,
+            value,
+          },
+        ],
+  )
+  store.setQuery(api.columns.listValues, { activityId }, [
+    ...current.filter((row) => !edited.has(cellKey(row))),
+    ...written,
+  ])
 }
 
 /** Compute aggregate stats from laps for persistence */
@@ -344,8 +375,11 @@ export function GpxEditor({
   const allDefinitions = useMemo(() => allDefinitionsRaw ?? [], [allDefinitionsRaw])
   const activityColumns = useMemo(() => activityColumnsRaw ?? [], [activityColumnsRaw])
   const columnValues = useMemo(() => columnValuesRaw ?? [], [columnValuesRaw])
-  const setColumnValue = useMutation(api.columns.setValue)
-  const clearColumnValue = useMutation(api.columns.clearValue)
+  const setColumnValuesMutation = useMutation(api.columns.setValues)
+  const setColumnValues = useMemo(
+    () => setColumnValuesMutation.withOptimisticUpdate(applyValuesLocally),
+    [setColumnValuesMutation],
+  )
   const createColumnDefinition = useMutation(api.columns.createDefinition)
   const addColumnToActivity = useMutation(api.columns.addColumnToActivity)
   const removeColumnFromActivity = useMutation(api.columns.removeColumnFromActivity)
@@ -356,14 +390,9 @@ export function GpxEditor({
       definitions: allDefinitions,
       activityColumns,
       values: columnValues,
-      onSetValue: (columnId, lapId, value) => {
-        setColumnValue({ activityId, columnId, lapId, value })
-      },
-      onClearValue: (columnId, lapId) => {
-        clearColumnValue({ activityId, columnId, lapId })
-      },
+      onSetValues: (edits) => setColumnValues({ activityId, edits }),
     }
-  }, [allDefinitions, activityColumns, columnValues, activityId, setColumnValue, clearColumnValue])
+  }, [allDefinitions, activityColumns, columnValues, activityId, setColumnValues])
 
   const handleBuiltinVisibilityChange = useCallback((key: string, visible: boolean) => {
     setBuiltinVisibility((prev) => ({ ...prev, [key]: visible }))
@@ -425,9 +454,9 @@ export function GpxEditor({
       const def =
         candidates.find((d) => activityColumns.some((ac) => ac.columnId === d._id)) ?? candidates[0]
       if (!def) throw new Error(`Manual column "${columnName}" not found`)
-      await setColumnValue({ activityId, columnId: def._id, lapId, value })
+      await setColumnValues({ activityId, edits: [{ columnId: def._id, lapId, value }] })
     },
-    [allDefinitions, activityColumns, activityId, setColumnValue],
+    [allDefinitions, activityColumns, activityId, setColumnValues],
   )
 
   const columnContext = useMemo(
@@ -637,6 +666,8 @@ export function GpxEditor({
     function onKeyDown(e: KeyboardEvent) {
       const mod = e.metaKey || e.ctrlKey
       if (!mod) return
+      // In a text field, Ctrl+Z undoes the typing, not the last lap edit.
+      if (e.target instanceof Element && e.target.closest('input, textarea')) return
 
       if (e.key === 'z' && !e.shiftKey) {
         e.preventDefault()

@@ -232,7 +232,7 @@ cmd_up() {
   apply_passthrough_env
 
   log "starting convex dev"
-  CONVEX_SID="$(start_session convex "$APP_DIR" "$LOGS/convex.log" npx convex dev "${CONVEX_FLAGS[@]}" --tail-logs always)"
+  CONVEX_SID="$(start_session convex "$APP_DIR" "$LOGS/convex.log" env CONVEX_AGENT_MODE=anonymous npx convex dev "${CONVEX_FLAGS[@]}" --tail-logs always)"
   write_state
   wait_for 180 "convex functions" grep -q "Convex functions ready" "$LOGS/convex.log" \
     || die "convex dev never became ready; see $LOGS/convex.log"
