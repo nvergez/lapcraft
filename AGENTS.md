@@ -4,6 +4,10 @@
 
 To prove a change works in the running app (UI or Convex behavior), use the `verify` skill: [`.agents/skills/verify/SKILL.md`](.agents/skills/verify/SKILL.md). It launches an isolated instance (a mirror of the working tree, a local Convex backend, and headless Chrome) without touching your own dev server or deployment, drives it like a user, and keeps evidence in `.context/verify/`. Per-feature recipes are in [`.agents/skills/verify/features/`](.agents/skills/verify/features/README.md).
 
+## Worktrees (Orca)
+
+[`orca.yaml`](orca.yaml) sets up each new Orca worktree. Orca copies `.env`, `.env.local`, `.env.verify.local` and `.env.sentry-build-plugin` from the primary checkout, then runs [`scripts/orca-setup.sh`](scripts/orca-setup.sh), which installs dependencies and compiles Paraglide. Re-run it by hand after a plain `git worktree add` or a lockfile change: `bash scripts/orca-setup.sh`. Setup never starts `convex dev`. Every worktree shares the dev deployment in `.env.local`, so `pnpm convex:dev` in a worktree pushes that worktree's `convex/` to the shared backend. A second `pnpm dev` needs `--port <n>`, and sign-in on that port fails unless `SITE_URL` (Convex env) and `VITE_SITE_URL` match it.
+
 <!-- intent-skills:start -->
 
 # Skill mappings - when working in these areas, load the linked skill file into context.

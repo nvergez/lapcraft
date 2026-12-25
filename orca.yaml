@@ -1,0 +1,14 @@
+# Orca workspace config, read when Orca creates a worktree of this repo.
+worktree:
+  # Gitignored files Orca copies from the primary checkout into each new worktree,
+  # skipping any that are missing there or already in the worktree.
+  include:
+    - .env
+    - .env.local
+    - .env.verify.local
+    - .env.sentry-build-plugin
+scripts:
+  # Runs in the new worktree after checkout. Orca asks you to trust it once.
+  setup: bash scripts/orca-setup.sh
+# Agents start once dependencies are installed, not before.
+setupAgentStartupPolicy: wait-for-setup
