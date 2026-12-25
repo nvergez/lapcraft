@@ -60,7 +60,7 @@ export function parseToDocument(xml: string): ActivityDocument {
     usedIds.add(id)
     el.setAttribute('data-lap-id', id)
     if (sourceFormat === 'tcx') {
-      actDoc.lapNames.set(id, `Lap ${i + 1}`)
+      actDoc.lapNames.set(id, getDirectChildText(el, 'Notes') || defaultTcxLapName(i))
     }
   })
 
@@ -80,7 +80,7 @@ function extractName(doc: Document, format: 'gpx' | 'tcx'): string {
   }
   const activity = doc.getElementsByTagName('Activity')[0]
   if (!activity) throw new Error('No Activity found in TCX file')
-  const notes = activity.getElementsByTagName('Notes')[0]?.textContent
+  const notes = getDirectChildText(activity, 'Notes')
   const sport = activity.getAttribute('Sport') || 'Activity'
   return notes || sport
 }
@@ -188,13 +188,94 @@ function computeTcxLapStats(lapEl: Element): LapStats {
 }
 
 function getDirectChildText(parent: Element, tagName: string): string | null {
+  return findDirectChild(parent, tagName)?.textContent ?? null
+}
+
+function findDirectChild(parent: Element, tagName: string): Element | null {
   for (let i = 0; i < parent.childNodes.length; i++) {
     const child = parent.childNodes[i]
     if (child.nodeType === 1 && (child as Element).tagName === tagName) {
-      return (child as Element).textContent
+      return child as Element
     }
   }
   return null
+}
+
+function findLastDirectChild(parent: Element, tagName: string): Element | null {
+  for (let i = parent.childNodes.length - 1; i >= 0; i--) {
+    const child = parent.childNodes[i]
+    if (child.nodeType === 1 && (child as Element).tagName === tagName) {
+      return child as Element
+    }
+  }
+  return null
+}
+
+/** Sets the direct-child <Notes>, creating it before `insertBefore` (null appends). */
+function setOrCreateNotes(parent: Element, text: string, insertBefore: Node | null): void {
+  let notes = findDirectChild(parent, 'Notes')
+  if (!notes) {
+    const ns = parent.namespaceURI
+    notes = ns
+      ? parent.ownerDocument.createElementNS(ns, 'Notes')
+      : parent.ownerDocument.createElement('Notes')
+    parent.insertBefore(notes, insertBefore)
+  }
+  notes.textContent = text
+}
+
+// --- TCX lap names ---
+//
+// TCX has no lap-name element. Lapcraft stores a lap's name in the lap's <Notes>
+// (schema order: after <Track>, before <Extensions>); a lap without <Notes> is named
+// by its position. Only names that differ from the positional default are written,
+// so untouched files stay unchanged.
+
+function defaultTcxLapName(index: number): string {
+  return `Lap ${index + 1}`
+}
+
+/** Writes every TCX lap's current name to the XML so a reload shows the same names. */
+function persistTcxLapNames(actDoc: ActivityDocument): void {
+  getLapElements(actDoc).forEach((el, i) => {
+    const name = actDoc.lapNames.get(getLapId(el))
+    if (!name) return
+    if (name === defaultTcxLapName(i) && !findDirectChild(el, 'Notes')) return
+    setOrCreateNotes(el, name, findDirectChild(el, 'Extensions'))
+  })
+}
+
+// --- TCX lap totals ---
+
+interface TcxTotals {
+  time?: number
+  distance?: number
+  calories?: number
+}
+
+function readTcxTotals(lapEl: Element): TcxTotals {
+  return {
+    time: parseOptionalFloat(getDirectChildText(lapEl, 'TotalTimeSeconds')),
+    distance: parseOptionalFloat(getDirectChildText(lapEl, 'DistanceMeters')),
+    calories: parseOptionalFloat(getDirectChildText(lapEl, 'Calories')),
+  }
+}
+
+/** Overwrites the given totals; undefined fields are left as they are. */
+function writeTcxTotals(lapEl: Element, totals: TcxTotals): void {
+  if (totals.time !== undefined) setOrCreateChild(lapEl, 'TotalTimeSeconds', totals.time.toFixed(3))
+  if (totals.distance !== undefined)
+    setOrCreateChild(lapEl, 'DistanceMeters', totals.distance.toFixed(2))
+  if (totals.calories !== undefined)
+    setOrCreateChild(lapEl, 'Calories', Math.round(totals.calories).toString())
+}
+
+function sumDefined(a: number | undefined, b: number | undefined): number | undefined {
+  return a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0)
+}
+
+function remainder(total: number | undefined, part: number | undefined): number | undefined {
+  return total === undefined || part === undefined ? undefined : Math.max(total - part, 0)
 }
 
 // --- TrackPoint extraction (for SplitDialog) ---
@@ -243,6 +324,7 @@ export function renameLap(actDoc: ActivityDocument, lapId: string, name: string)
     }
   } else {
     actDoc.lapNames.set(lapId, name)
+    persistTcxLapNames(actDoc)
   }
 }
 
@@ -257,17 +339,10 @@ export function renameActivity(actDoc: ActivityDocument, name: string): void {
     }
   } else {
     // TCX: update <Activity><Notes>
+    // TCX: update <Activity><Notes>, a direct child after the last <Lap> (schema order).
     const activity = actDoc.doc.getElementsByTagName('Activity')[0]
     if (activity) {
-      let notes = activity.getElementsByTagName('Notes')[0]
-      if (notes) {
-        notes.textContent = name
-      } else {
-        const ns = activity.namespaceURI
-        notes = ns ? actDoc.doc.createElementNS(ns, 'Notes') : actDoc.doc.createElement('Notes')
-        notes.textContent = name
-        activity.insertBefore(notes, activity.firstChild)
-      }
+      setOrCreateNotes(activity, name, findLastDirectChild(activity, 'Lap')?.nextSibling ?? null)
     }
   }
 }
@@ -299,6 +374,8 @@ export function mergeLaps(actDoc: ActivityDocument, id1: string, id2: string): v
     const track1 = el1.getElementsByTagName('Track')[0]
     const track2 = el2.getElementsByTagName('Track')[0]
     if (!track1 || !track2) return
+    const totals1 = readTcxTotals(el1)
+    const totals2 = readTcxTotals(el2)
 
     const points = Array.from(track2.getElementsByTagName('Trackpoint'))
     for (const pt of points) {
@@ -310,13 +387,20 @@ export function mergeLaps(actDoc: ActivityDocument, id1: string, id2: string): v
     const name2 = getLapName(actDoc, el2, id2)
     actDoc.lapNames.set(id1, `${name1} + ${name2}`)
 
-    // Recalculate TCX summary
+    // Recalculate TCX summary from the merged points, then keep the device-recorded
+    // totals: the merged lap covers exactly what the two laps covered.
     recalcTcxLapSummary(el1)
+    writeTcxTotals(el1, {
+      time: sumDefined(totals1.time, totals2.time),
+      distance: sumDefined(totals1.distance, totals2.distance),
+      calories: sumDefined(totals1.calories, totals2.calories),
+    })
   }
 
   // Remove second lap
   el2.parentNode.removeChild(el2)
   actDoc.lapNames.delete(id2)
+  if (sourceFormat === 'tcx') persistTcxLapNames(actDoc)
 }
 
 export function splitLap(actDoc: ActivityDocument, lapId: string, pointIndices: number[]): void {
@@ -338,6 +422,7 @@ export function splitLap(actDoc: ActivityDocument, lapId: string, pointIndices: 
       splitTcxLap(actDoc, el, lapId, sorted[i], i)
     }
   }
+  if (sourceFormat === 'tcx') persistTcxLapNames(actDoc)
 }
 
 function splitGpxLap(
@@ -407,6 +492,7 @@ function splitTcxLap(
 
   const allPts = Array.from(track.getElementsByTagName('Trackpoint'))
   if (pointIndex <= 0 || pointIndex >= allPts.length) return
+  const original = readTcxTotals(el)
 
   // Deep clone the entire Lap for the second half
   const newLap = el.cloneNode(true) as Element
@@ -450,9 +536,22 @@ function splitTcxLap(
   newLap.setAttribute('data-lap-id', newId)
   actDoc.lapNames.set(newId, `${origName} (${splitOrdinal + 2})`)
 
-  // Recalculate summaries for both laps
+  // Recalculate summaries for both laps from their points. The first part ends at the
+  // boundary point; the second part takes the rest of the recorded lap, so the device's
+  // totals (which include the gap up to the next lap) are kept and nothing is counted twice.
   recalcTcxLapSummary(el)
   recalcTcxLapSummary(newLap)
+  const first = readTcxTotals(el)
+  const timeShare =
+    original.time && first.time !== undefined ? Math.min(first.time / original.time, 1) : 0.5
+  const firstCalories =
+    original.calories !== undefined ? Math.round(original.calories * timeShare) : undefined
+  writeTcxTotals(el, { calories: firstCalories })
+  writeTcxTotals(newLap, {
+    time: remainder(original.time, first.time),
+    distance: remainder(original.distance, first.distance),
+    calories: remainder(original.calories, firstCalories),
+  })
 
   // Insert after original
   el.parentNode!.insertBefore(newLap, el.nextSibling)
