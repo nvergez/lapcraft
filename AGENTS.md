@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Verification
+
+To prove a change works in the running app (UI or Convex behavior), use the `verify` skill: [`.agents/skills/verify/SKILL.md`](.agents/skills/verify/SKILL.md). It launches an isolated instance (a mirror of the working tree, a local Convex backend, and headless Chrome) without touching your own dev server or deployment, drives it like a user, and keeps evidence in `.context/verify/`. Per-feature recipes are in [`.agents/skills/verify/features/`](.agents/skills/verify/features/README.md).
+
 <!-- intent-skills:start -->
 
 # Skill mappings - when working in these areas, load the linked skill file into context.
